@@ -44,7 +44,7 @@
         .loader { text-align: center; padding: 40px; font-size: 18px; }
 
         /* CORRECTED: Shared style for both status messages */
-        #statusMessage, #userStatusMessage {
+        #statusMessage, #userStatusMessage, #mailboxStatusMessage {
             display: none;
             margin-top: 15px;
             padding: 10px;
@@ -53,6 +53,13 @@
         }
         .status-success { background-color: #198754; color: white; }
         .status-error { background-color: #dc3545; color: white; }
+        .mailbox-panel { background-color: #242444; padding: 20px; border-radius: 8px; margin-bottom: 20px; max-width: 800px; }
+        .preview-table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13px; }
+        .preview-table th, .preview-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #3a3a5e; word-break: break-word; }
+        .preview-table th { background-color: #2c2c4c; }
+        .preview-count { font-size: 14px; color: #a0a0a0; margin-top: 8px; }
+        .btn-danger { background-color: #dc3545; color: white; }
+        .btn-warning { background-color: #ffc107; color: black; }
     </style>
 </head>
 <body>
@@ -62,6 +69,7 @@
     <nav class="tab-nav">
         <button class="active" onclick="openTab(event, 'Prompts')">Prompts Management</button>
         <button onclick="openTab(event, 'Users')">User Management</button>
+        <button onclick="openTab(event, 'Mailbox')">Mailbox Management</button>
     </nav>
 
     <div id="Prompts" class="tab-content active">
@@ -129,6 +137,34 @@
                     </table>
                 </div>
                 <div id="userLoader" class="loader">Loading...</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="Mailbox" class="tab-content">
+        <h2 style="color:#ffffff; border-bottom:1px solid #3a3a5e; padding-bottom:10px;">Gmail Mailbox Management</h2>
+
+        <div class="mailbox-panel">
+            <h3 style="margin-top:0; color:#ffffff;">Delete Shopping Emails</h3>
+            <p style="color:#a0a0a0; font-size:14px;">Searches your Gmail for promotional, shopping, and order-related emails and moves them to Trash. Matches: <em>category:promotions</em>, <em>label:shopping</em>, and order/receipt subjects.</p>
+            <div class="form-group">
+                <label for="customQuery">Custom Query (optional — overrides defaults)</label>
+                <input type="text" id="customQuery" placeholder='e.g. from:amazon.com OR subject:"order confirmation"' style="font-size:13px;">
+            </div>
+            <div class="btn-container">
+                <button class="btn btn-warning" onclick="previewShoppingEmails()">Preview Matches</button>
+                <button class="btn btn-danger" id="deleteMailboxBtn" onclick="deleteShoppingEmails()">Delete Shopping Emails</button>
+            </div>
+            <div id="mailboxStatusMessage"></div>
+            <div id="previewResults" style="display:none;">
+                <p class="preview-count" id="previewCount"></p>
+                <div style="overflow-x:auto;">
+                    <table class="preview-table">
+                        <thead><tr><th>From</th><th>Subject</th><th>Date</th></tr></thead>
+                        <tbody id="previewTableBody"></tbody>
+                    </table>
+                </div>
+                <p style="color:#a0a0a0; font-size:12px; margin-top:8px;">Showing up to 50 matches. All matching threads will be deleted.</p>
             </div>
         </div>
     </div>
@@ -366,6 +402,72 @@
         setTimeout(() => {
              if (userStatusMessage.textContent === message) { userStatusMessage.style.display = 'none'; }
         }, 4000);
+    }
+
+    // --- Mailbox Management ---
+    function showMailboxStatus(message, type) {
+        const el = document.getElementById('mailboxStatusMessage');
+        el.textContent = message;
+        el.className = `status-${type}`;
+        el.style.display = 'block';
+        if (type !== 'error') {
+            setTimeout(() => { if (el.textContent === message) el.style.display = 'none'; }, 5000);
+        }
+    }
+
+    async function previewShoppingEmails() {
+        const customQuery = document.getElementById('customQuery').value.trim();
+        showMailboxStatus('Searching Gmail...', 'success');
+        document.getElementById('previewResults').style.display = 'none';
+        try {
+            const res = await fetch(GAS_WEB_APP_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'previewShoppingEmails', data: { customQuery } })
+            });
+            const result = await res.json();
+            if (!result.success) throw new Error(result.message);
+
+            document.getElementById('mailboxStatusMessage').style.display = 'none';
+            const tbody = document.getElementById('previewTableBody');
+            tbody.innerHTML = '';
+            result.threads.forEach(t => {
+                const row = tbody.insertRow();
+                row.innerHTML = `<td>${escapeHtml(t.from)}</td><td>${escapeHtml(t.subject)}</td><td>${escapeHtml(t.date)}</td>`;
+            });
+            document.getElementById('previewCount').textContent =
+                `Found ${result.count} matching thread(s)${result.count > 50 ? ' (showing first 50)' : ''}.`;
+            document.getElementById('previewResults').style.display = 'block';
+        } catch (error) {
+            showMailboxStatus(`Error: ${error.message}`, 'error');
+        }
+    }
+
+    async function deleteShoppingEmails() {
+        const customQuery = document.getElementById('customQuery').value.trim();
+        if (!confirm('Move all matching shopping/promotional emails to Trash? This cannot be undone easily.')) return;
+        const btn = document.getElementById('deleteMailboxBtn');
+        btn.disabled = true;
+        btn.innerText = 'Deleting...';
+        showMailboxStatus('Deleting emails — this may take a moment...', 'success');
+        document.getElementById('previewResults').style.display = 'none';
+        try {
+            const res = await fetch(GAS_WEB_APP_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'deleteShoppingEmails', data: { customQuery } })
+            });
+            const result = await res.json();
+            if (!result.success) throw new Error(result.message);
+            showMailboxStatus(`Done! ${result.deleted} thread(s) moved to Trash.`, 'success');
+        } catch (error) {
+            showMailboxStatus(`Error: ${error.message}`, 'error');
+        } finally {
+            btn.disabled = false;
+            btn.innerText = 'Delete Shopping Emails';
+        }
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 </script>
 </body>

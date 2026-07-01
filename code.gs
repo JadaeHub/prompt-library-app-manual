@@ -47,6 +47,9 @@ function doPost(e) {
       case 'addAdmin': return handleAddAdmin(data);
       case 'updateAdmin': return handleUpdateAdmin(data);
       case 'deleteAdmin': return handleDeleteAdmin(data);
+      // Mailbox Actions
+      case 'previewShoppingEmails': return handlePreviewShoppingEmails(data);
+      case 'deleteShoppingEmails': return handleDeleteShoppingEmails(data);
       default:
         throw new Error("Invalid 'action' specified in POST request.");
     }
@@ -186,6 +189,48 @@ function handleDeleteAdmin(data) {
     }
   }
   throw new Error("Admin ID not found for deletion.");
+}
+
+// --- Mailbox Management Functions ---
+
+function buildShoppingQuery(data) {
+  if (data && data.customQuery && data.customQuery.trim()) {
+    return data.customQuery.trim();
+  }
+  return [
+    'category:promotions',
+    'label:shopping',
+    'subject:("order confirmation" OR "order shipped" OR "your order" OR "shipping confirmation" OR "delivery update" OR receipt OR invoice OR "purchase confirmation" OR "payment received")'
+  ].join(' OR ');
+}
+
+function handlePreviewShoppingEmails(data) {
+  const query = buildShoppingQuery(data);
+  const threads = GmailApp.search(query, 0, 50);
+  const preview = threads.map(function(t) {
+    const msg = t.getMessages()[0];
+    return {
+      subject: t.getFirstMessageSubject(),
+      from: msg.getFrom(),
+      date: t.getLastMessageDate().toLocaleDateString()
+    };
+  });
+  return ContentService
+    .createTextOutput(JSON.stringify({ success: true, count: threads.length, threads: preview, query: query }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function handleDeleteShoppingEmails(data) {
+  const query = buildShoppingQuery(data);
+  var deleted = 0;
+  var threads;
+  do {
+    threads = GmailApp.search(query, 0, 100);
+    threads.forEach(function(t) { t.moveToTrash(); deleted++; });
+  } while (threads.length === 100);
+  return ContentService
+    .createTextOutput(JSON.stringify({ success: true, deleted: deleted, query: query }))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 function getNextId() {
